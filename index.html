@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>바코드·QR 빠른 스캔</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif;
+      margin: 0;
+      padding: 16px;
+      background: #12161f;
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      box-sizing: border-box;
+    }
+    h1 { font-size: 19px; margin: 0 0 12px; text-align: center; }
+    #reader {
+      width: 100%;
+      border-radius: 12px;
+      overflow: hidden;
+      background: #000;
+    }
+    .status {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 10px;
+      background: #1e2636;
+      font-size: 14px;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+    .err { background: #4a1c1c; color: #ffb4b4; }
+    .ok { background: #163826; color: #9be7b8; }
+    .row { display: flex; gap: 8px; margin-top: 12px; }
+    button, input {
+      font-size: 15px;
+      padding: 12px;
+      border-radius: 10px;
+      border: none;
+      box-sizing: border-box;
+    }
+    button {
+      background: #2b7de9;
+      color: #fff;
+      font-weight: bold;
+      cursor: pointer;
+      flex: 1;
+      touch-action: manipulation;
+    }
+    button.secondary { background: #374151; }
+    input {
+      width: 100%;
+      background: #1f2937;
+      color: #fff;
+      border: 1px solid #4b5563;
+      margin-top: 12px;
+    }
+  </style>
+</head>
+<body>
+  <h1>바코드 · QR 빠른 스캔</h1>
+  <div id="reader"></div>
+
+  <div class="row">
+    <button type="button" id="btnStart">카메라 다시 켜기</button>
+    <button type="button" class="secondary" id="btnStop">카메라 끄기</button>
+  </div>
+
+  <input type="text" id="manualCode" placeholder="인식 안 될 때 관리번호 입력 (예: ITC-0001)">
+  <div class="row">
+    <button type="button" id="btnGo">이 번호로 재고화면 이동</button>
+  </div>
+
+  <div id="statusBox" class="status">카메라를 준비하고 있습니다...</div>
+
+<script>
+  const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyhgls1FMpA5xqRD1xAcW_TfU7BJBSjqNxjfXFoJ9ciG70YsVqImmTHoTHp-fTnMMo/exec";
+
+  let scanner = null;
+  let isRedirecting = false;
+
+  function setStatus(msg, type) {
+    const box = document.getElementById("statusBox");
+    box.textContent = msg;
+    box.className = "status " + (type || "");
+  }
+
+  function goToStockApp(rawCode) {
+    if (isRedirecting) return;
+    const code = String(rawCode || "").trim();
+    if (!code) {
+      setStatus("관리번호가 비어 있습니다.", "err");
+      return;
+    }
+
+    isRedirecting = true;
+    setStatus("인식 완료 (" + code + ") → 재고관리 화면으로 이동 중...", "ok");
+
+    const targetUrl = () => {
+      const sep = APPS_SCRIPT_URL.includes("?") ? "&" : "?";
+      return APPS_SCRIPT_URL + sep + "code=" + encodeURIComponent(code);
+    };
+
+    if (scanner && scanner.isScanning) {
+      scanner.stop().catch(() => {}).finally(() => {
+        window.location.href = targetUrl();
+      });
+    } else {
+      window.location.href = targetUrl();
+    }
+  }
+
+  function startCamera() {
+    if (isRedirecting) return;
+    if (typeof Html5Qrcode === "undefined") {
+      setStatus("스캐너 라이브러리를 불러오지 못했습니다. 아래 입력창에 직접 입력해 주세요.", "err");
+      return;
+    }
+    if (!scanner) {
+      scanner = new Html5Qrcode("reader");
+    }
+    if (scanner.isScanning) return;
+
+    setStatus("후면 카메라를 여는 중입니다...", "");
+    Html5Qrcode.getCameras().then(devices => {
+      if (!devices || devices.length === 0) {
+        setStatus("카메라를 찾지 못했습니다. 아래 입력창에 관리번호를 입력해 주세요.", "err");
+        return;
+      }
+      const backCam = devices.find(d => /back|rear|environment/i.test(d.label)) || devices[devices.length - 1];
+      scanner.start(
+        backCam.id,
+        {
+          fps: 12,
+          qrbox: { width: 240, height: 180 },
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.QR_CODE,
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.CODE_39,
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.UPC_E
+          ]
+        },
+        (decodedText) => {
+          goToStockApp(decodedText);
+        },
+        () => {}
+      ).then(() => {
+        setStatus("바코드 또는 QR코드를 사각형 안에 비춰주세요.", "ok");
+      }).catch(err => {
+        setStatus("카메라 시작 오류: " + err + " (브라우저 카메라 권한을 허용해 주세요.)", "err");
+      });
+    }).catch(err => {
+      setStatus("카메라 권한 오류: " + err + " (Chrome 주소창 왼쪽 아이콘에서 카메라를 허용해 주세요.)", "err");
+    });
+  }
+
+  function stopCamera() {
+    if (scanner && scanner.isScanning) {
+      scanner.stop().then(() => {
+        setStatus("카메라가 중지되었습니다.", "");
+      }).catch(() => {});
+    }
+  }
+
+  window.addEventListener("DOMContentLoaded", function() {
+    document.getElementById("btnStart").addEventListener("click", startCamera);
+    document.getElementById("btnStop").addEventListener("click", stopCamera);
+    document.getElementById("btnGo").addEventListener("click", function() {
+      goToStockApp(document.getElementById("manualCode").value);
+    });
+    startCamera();
+  });
+</script>
+</body>
+</html>
